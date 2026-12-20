@@ -84,7 +84,7 @@ BINANCE_CHROME_MONITOR = 3
 
 JARVIS_WELCOME_ENABLED = True
 JARVIS_WELCOME_PHRASE = "Welcome back, sir. How may I assist you?"
-# Seconds after launching SONG_URI before speaking (gives Spotify/browser time to start).
+# Seconds after launching SONG_URI before speaking (gives Spotify/browser time to start)
 JARVIS_AFTER_SONG_DELAY_S = 1.0
 # Save ElevenLabs PCM as WAV under .cache/jarvis_welcome/; replay skips the API when the key matches.
 JARVIS_WELCOME_CACHE_ENABLED = True
