@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
 """
-JARVIS desktop voice assistant.
+Friday desktop voice assistant.
 
 How it works:
-1. JARVIS waits for a double clap.
-2. After the double clap, JARVIS speaks an English welcome message.
-3. JARVIS then listens for an English voice command.
+1. Friday waits for a double clap.
+2. After the double clap, Friday speaks an English welcome message.
+3. Friday then listens for an English voice command.
 4. Supported commands:
    - "Open Chrome"
    - "Open YouTube"
    - "Open Spotify"
    - "Open VSCode"
+   - "Open Zed"
+   - "Open Roblox"
+   - "Open GitHub"
+   - "Open ChatGPT"
+   - "Open Discord"
    - "Mute"
-   - "Close JARVIS"
-5. If JARVIS does not understand the command, it says:
-   "Could you repeat that, sir?"
+   - "Close Friday"
+5. If Friday does not understand the command, it says:
+   "I didn't catch that. Could you repeat it?"
 
 The ElevenLabs API key and voice ID are loaded from a .env file next to this script:
     ELEVENLABS_API_KEY=...
@@ -22,7 +27,7 @@ The ElevenLabs API key and voice ID are loaded from a .env file next to this scr
 
 Run:
     python -m pip install -r requirements.txt
-    python jarvis.py
+    python friday.py
 """
 
 from __future__ import annotations
@@ -82,12 +87,12 @@ CHROME_SEPARATE_SITE_PROFILES = False
 CLAUDE_CHROME_MONITOR = 1
 BINANCE_CHROME_MONITOR = 3
 
-JARVIS_WELCOME_ENABLED = True
-JARVIS_WELCOME_PHRASE = "Welcome back, sir. How may I assist you?"
+FRIDAY_WELCOME_ENABLED = True
+FRIDAY_WELCOME_PHRASE = "Welcome back. I'm Friday, your personal assistant."
 # Seconds after launching SONG_URI before speaking (gives Spotify/browser time to start)
-JARVIS_AFTER_SONG_DELAY_S = 1.0
-# Save ElevenLabs PCM as WAV under .cache/jarvis_welcome/; replay skips the API when the key matches.
-JARVIS_WELCOME_CACHE_ENABLED = True
+FRIDAY_AFTER_SONG_DELAY_S = 1.0
+# Save ElevenLabs PCM as WAV under .cache/friday_welcome/; replay skips the API when settings match.
+FRIDAY_WELCOME_CACHE_ENABLED = True
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
@@ -157,23 +162,27 @@ def _probe_input_max_rms(device: int, blocksize: int) -> float | None:
 def _choose_input_device(blocksize: int) -> int:
     log.info("Audio devices:\n%s", sd.query_devices())
 
-    override = (os.environ.get("JARVIS_INPUT_DEVICE") or "").strip()
+    override = (
+        os.environ.get("FRIDAY_INPUT_DEVICE")
+        or os.environ.get("JARVIS_INPUT_DEVICE")
+        or ""
+    ).strip()
     if override:
         try:
             idx = _resolve_input_device_index(override)
         except ValueError as e:
             log.error("%s", e)
-            log.error("Set JARVIS_INPUT_DEVICE to a device index or name substring.")
+            log.error("Set FRIDAY_INPUT_DEVICE to a device index or name substring.")
             raise SystemExit(1) from e
         name = sd.query_devices(idx)["name"]
         peak = _probe_input_max_rms(idx, blocksize)
-        log.info("Using JARVIS_INPUT_DEVICE [%d]: %s", idx, name)
+        log.info("Using FRIDAY_INPUT_DEVICE [%d]: %s", idx, name)
         if peak is None:
             log.warning("Could not open configured mic; trying anyway.")
         elif peak < INPUT_SILENT_RMS:
             log.warning(
                 "Configured mic looks silent (probe rms=%.5f). "
-                "Check Windows input level or try another JARVIS_INPUT_DEVICE.",
+                "Check Windows input level or try another FRIDAY_INPUT_DEVICE.",
                 peak,
             )
         else:
@@ -252,20 +261,24 @@ def elevenlabs_env_config() -> tuple[str, str, str, int]:
     return voice, model, fmt, rate
 
 
-def _jarvis_welcome_cache_dir() -> Path:
+def _friday_welcome_cache_dir() -> Path:
     base = Path(__file__).resolve().parent
-    override = (os.environ.get("JARVIS_WELCOME_CACHE_DIR") or "").strip()
+    override = (
+        os.environ.get("FRIDAY_WELCOME_CACHE_DIR")
+        or os.environ.get("JARVIS_WELCOME_CACHE_DIR")
+        or ""
+    ).strip()
     if override:
         return Path(override).expanduser().resolve()
-    return base / ".cache" / "jarvis_welcome"
+    return base / ".cache" / "friday_welcome"
 
 
-def _jarvis_welcome_cache_path(
+def _friday_welcome_cache_path(
     text: str, voice_id: str, model_id: str, output_format: str
 ) -> Path:
     key = f"{text}|{voice_id}|{model_id}|{output_format}".encode()
     digest = hashlib.sha256(key).hexdigest()[:24]
-    return _jarvis_welcome_cache_dir() / f"{digest}.wav"
+    return _friday_welcome_cache_dir() / f"{digest}.wav"
 
 
 def _play_pcm_wav_file(path: Path) -> bool:
@@ -310,17 +323,17 @@ def _save_pcm_wav_file(path: Path, pcm_bytes: bytes, sample_rate: int) -> None:
         raise
 
 
-def say_jarvis_welcome() -> None:
-    if not JARVIS_WELCOME_ENABLED or not JARVIS_WELCOME_PHRASE.strip():
+def say_friday_welcome() -> None:
+    if not FRIDAY_WELCOME_ENABLED or not FRIDAY_WELCOME_PHRASE.strip():
         return
-    text = JARVIS_WELCOME_PHRASE.strip()
+    text = FRIDAY_WELCOME_PHRASE.strip()
     vid, model_id, output_format, pcm_rate = elevenlabs_env_config()
     if not vid:
         log.warning("Set ELEVENLABS_VOICE_ID in the environment for ElevenLabs TTS.")
         return
 
-    cache_path = _jarvis_welcome_cache_path(text, vid, model_id, output_format)
-    if JARVIS_WELCOME_CACHE_ENABLED and cache_path.is_file():
+    cache_path = _friday_welcome_cache_path(text, vid, model_id, output_format)
+    if FRIDAY_WELCOME_CACHE_ENABLED and cache_path.is_file():
         log.info("Playing welcome from cache: %s", cache_path)
         if _play_pcm_wav_file(cache_path):
             return
@@ -350,7 +363,7 @@ def say_jarvis_welcome() -> None:
     if not raw:
         log.warning("ElevenLabs returned empty audio.")
         return
-    if JARVIS_WELCOME_CACHE_ENABLED:
+    if FRIDAY_WELCOME_CACHE_ENABLED:
         try:
             _save_pcm_wav_file(cache_path, raw, pcm_rate)
             log.info("Saved welcome audio to cache: %s", cache_path)
@@ -369,9 +382,9 @@ def say_jarvis_welcome() -> None:
 COMMAND_LANGUAGE = "en-US"
 COMMAND_RECORD_SECONDS = 5.0
 COMMAND_SAMPLE_RATE = 16000
-UNKNOWN_COMMAND_RESPONSE = "Could you repeat that, sir?"
+UNKNOWN_COMMAND_RESPONSE = "I didn't catch that. Could you repeat it?"
 
-def say_jarvis(text: str) -> None:
+def say_friday(text: str) -> None:
     """Speak arbitrary English text through ElevenLabs."""
     text = text.strip()
     if not text:
@@ -403,7 +416,7 @@ def say_jarvis(text: str) -> None:
         sd.play(pcm_f, pcm_rate)
         sd.wait()
     except Exception as e:
-        log.warning("JARVIS speech failed: %s", e)
+        log.warning("Friday speech failed: %s", e)
 
 
 def listen_for_command(input_device: int) -> str | None:
@@ -471,6 +484,142 @@ def open_url_command(url: str) -> None:
         log.warning("Could not open URL: %s", e)
 
 
+def _which_executable(*names: str) -> str | None:
+    for name in names:
+        executable = shutil.which(name)
+        if executable and os.path.isfile(executable):
+            return executable
+    return None
+
+
+def _newest_existing_file(candidates: list[str]) -> str | None:
+    existing: list[tuple[float, str]] = []
+    for candidate in candidates:
+        try:
+            if os.path.isfile(candidate):
+                existing.append((os.path.getmtime(candidate), candidate))
+        except OSError:
+            continue
+    if not existing:
+        return None
+    return max(existing, key=lambda item: item[0])[1]
+
+
+def _launch_desktop_app(executable: str | None, app_name: str) -> bool:
+    if not executable:
+        log.warning("Could not find %s.", app_name)
+        return False
+
+    popen_kw: dict = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    working_dir = os.path.dirname(executable)
+    if working_dir:
+        popen_kw["cwd"] = working_dir
+    if sys.platform == "win32":
+        popen_kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+
+    try:
+        subprocess.Popen([executable], **popen_kw)
+        return True
+    except OSError as e:
+        log.warning("Could not open %s: %s", app_name, e)
+        return False
+
+
+def _zed_executable() -> str | None:
+    executable = _which_executable("zed.exe", "zed")
+    if executable:
+        return executable
+    if sys.platform != "win32":
+        return None
+
+    candidates: list[str] = []
+    local = os.environ.get("LOCALAPPDATA", "")
+    if local:
+        candidates.extend(
+            [
+                os.path.join(local, "Programs", "Zed", "Zed.exe"),
+                os.path.join(local, "Zed", "Zed.exe"),
+            ]
+        )
+    for base in (
+        os.environ.get("ProgramFiles", ""),
+        os.environ.get("ProgramFiles(x86)", ""),
+    ):
+        if base:
+            candidates.append(os.path.join(base, "Zed", "Zed.exe"))
+    return _newest_existing_file(candidates)
+
+
+def _roblox_executable() -> str | None:
+    executable = _which_executable(
+        "roblox-playerbeta.exe", "roblox-playerbeta", "roblox.exe", "roblox"
+    )
+    if executable:
+        return executable
+    if sys.platform != "win32":
+        return None
+
+    local = os.environ.get("LOCALAPPDATA", "")
+    if not local:
+        return None
+
+    candidates = [
+        os.path.join(local, "Programs", "ROBLOX", "PlayerBeta", "roblox-playerbeta.exe"),
+        os.path.join(local, "Roblox", "Versions", "RobloxPlayerBeta.exe"),
+    ]
+    versions_dir = Path(local) / "Roblox" / "Versions"
+    if versions_dir.is_dir():
+        # Roblox can retain several versioned players; use the most recently updated one.
+        candidates.extend(
+            str(path)
+            for path in versions_dir.glob("version-*/RobloxPlayerBeta.exe")
+        )
+    return _newest_existing_file(candidates)
+
+
+def _discord_executable() -> str | None:
+    executable = _which_executable("discord.exe", "discord")
+    if executable:
+        return executable
+    if sys.platform != "win32":
+        return None
+
+    local = os.environ.get("LOCALAPPDATA", "")
+    if not local:
+        return None
+
+    discord_dir = Path(local) / "Discord"
+    root_executable = discord_dir / "Discord.exe"
+    if root_executable.is_file():
+        return str(root_executable)
+
+    candidates = [
+        str(path)
+        for pattern in ("app-*/Discord.exe", "phoenix-*/Discord.exe")
+        for path in discord_dir.glob(pattern)
+    ]
+    return _newest_existing_file(candidates)
+
+
+def open_zed_command() -> bool:
+    """Open Zed Desktop and report whether a process was started."""
+    return _launch_desktop_app(_zed_executable(), "Zed")
+
+
+def open_roblox_command() -> bool:
+    """Open the installed Roblox desktop player."""
+    return _launch_desktop_app(_roblox_executable(), "Roblox Desktop")
+
+
+def open_discord_command() -> bool:
+    """Open the installed Discord desktop app."""
+    return _launch_desktop_app(_discord_executable(), "Discord")
+
+
 def open_vscode_command() -> None:
     """Open VS Code or Cursor if the VS Code command is unavailable."""
     vscode = shutil.which("code")
@@ -508,54 +657,92 @@ def toggle_windows_mute() -> None:
 def execute_voice_command(command: str) -> bool:
     """
     Execute one supported command.
-    Returns False when JARVIS should close.
+    Returns False when Friday should close.
     """
     command = command.lower().strip()
 
-    # Remove the wake word if the user says it.
-    command = re.sub(r'^(hey\s+)?jarvis[\s,]*', '', command).strip()
+    # Remove the Friday wake word if the user says it.
+    command = re.sub(r'^(hey\s+)?friday[\s,]*', '', command).strip()
 
     if "open chrome" in command or command == "chrome":
-        say_jarvis("Opening Chrome, sir.")
+        say_friday("Opening Chrome.")
         open_chrome_command()
         return True
 
     if "open youtube" in command or command == "youtube":
-        say_jarvis("Opening YouTube, sir.")
+        say_friday("Opening YouTube.")
         open_url_command("https://www.youtube.com")
         return True
 
     if "open spotify" in command or command == "spotify":
-        say_jarvis("Opening Spotify, sir.")
+        say_friday("Opening Spotify.")
         open_url_command("https://open.spotify.com")
         return True
 
     if "open vscode" in command or "open vs code" in command or "open visual studio code" in command:
-        say_jarvis("Opening Visual Studio Code, sir.")
+        say_friday("Opening Visual Studio Code.")
         open_vscode_command()
+        return True
+
+    if command in {"open zed", "launch zed", "buka zed"}:
+        if open_zed_command():
+            say_friday("Opening Zed.")
+        else:
+            say_friday("I couldn't find Zed. Please install it or add it to PATH.")
+        return True
+
+    if command in {"open roblox", "launch roblox", "buka roblox"}:
+        if open_roblox_command():
+            say_friday("Opening Roblox.")
+        else:
+            say_friday("I couldn't find Roblox Desktop. Please install Roblox and try again.")
+        return True
+
+    if command in {"open github", "buka github"}:
+        say_friday("Opening GitHub.")
+        open_url_command("https://github.com")
+        return True
+
+    if command in {"open chatgpt", "buka chatgpt"}:
+        say_friday("Opening ChatGPT.")
+        open_url_command("https://chatgpt.com")
+        return True
+
+    if command in {"open discord", "launch discord", "buka discord"}:
+        if open_discord_command():
+            say_friday("Opening Discord.")
+        else:
+            say_friday("I couldn't find Discord. Please install the desktop app and try again.")
         return True
 
     if command == "mute" or "mute" in command:
         toggle_windows_mute()
-        say_jarvis("Muted, sir.")
+        say_friday("Mute toggled.")
         return True
 
-    if "close jarvis" in command or "stop jarvis" in command or "exit jarvis" in command:
-        say_jarvis("Goodbye, sir.")
+    if any(
+        phrase in command
+        for phrase in (
+            "close friday",
+            "stop friday",
+            "exit friday",
+        )
+    ):
+        say_friday("Goodbye.")
         return False
 
-    say_jarvis(UNKNOWN_COMMAND_RESPONSE)
+    say_friday(UNKNOWN_COMMAND_RESPONSE)
     return True
 
 
 def run_voice_assistant(input_device: int) -> None:
-    """Keep listening for commands until the user says Close JARVIS."""
-    say_jarvis(JARVIS_WELCOME_PHRASE)
+    """Keep listening for commands until the user says Close Friday."""
+    say_friday(FRIDAY_WELCOME_PHRASE)
 
     while True:
         command = listen_for_command(input_device)
         if not command:
-            say_jarvis(UNKNOWN_COMMAND_RESPONSE)
+            say_friday(UNKNOWN_COMMAND_RESPONSE)
             continue
 
         if not execute_voice_command(command):
@@ -1155,7 +1342,7 @@ def main() -> int:
                             assistant_activated = True
                             log.info(
                                 "Double clap detected (gap=%.3fs). "
-                                "Activating JARVIS voice assistant."
+                                "Activating Friday voice assistant."
                                 ,
                                 gap,
                             )
