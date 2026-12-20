@@ -9,13 +9,13 @@ How it works:
 4. Supported commands:
    - "Open Chrome"
    - "Open YouTube"
-   - "Open Spotify"
-   - "Open VSCode"
-   - "Open Zed"
-   - "Open Roblox"
-   - "Open GitHub"
-   - "Open ChatGPT"
-   - "Open Discord"
+   - "Launch Spotify"
+   - "Launch Visual Studio Code"
+   - "Launch Code Editor"
+   - "Launch Roblox"
+   - "Open GitHub Website"
+   - "Open ChatGPT Website"
+   - "Launch Discord"
    - "Mute"
    - "Close Friday"
 5. If Friday does not understand the command, it says:
@@ -605,6 +605,26 @@ def _discord_executable() -> str | None:
     return _newest_existing_file(candidates)
 
 
+def _spotify_executable() -> str | None:
+    executable = _which_executable("spotify.exe", "spotify")
+    if executable:
+        return executable
+    if sys.platform != "win32":
+        return None
+
+    local = os.environ.get("LOCALAPPDATA", "")
+    if not local:
+        return None
+
+    candidate = Path(local) / "Spotify" / "Spotify.exe"
+    return str(candidate) if candidate.is_file() else None
+
+
+def launch_spotify_command() -> bool:
+    """Launch the Spotify desktop app and report whether a process was started."""
+    return _launch_desktop_app(_spotify_executable(), "Spotify")
+
+
 def open_zed_command() -> bool:
     """Open Zed Desktop and report whether a process was started."""
     return _launch_desktop_app(_zed_executable(), "Zed")
@@ -674,17 +694,28 @@ def execute_voice_command(command: str) -> bool:
         open_url_command("https://www.youtube.com")
         return True
 
+    if command == "launch spotify":
+        say_friday("Opening Spotify.")
+        if not launch_spotify_command():
+            open_url_command("https://open.spotify.com")
+        return True
+
     if "open spotify" in command or command == "spotify":
         say_friday("Opening Spotify.")
         open_url_command("https://open.spotify.com")
         return True
 
-    if "open vscode" in command or "open vs code" in command or "open visual studio code" in command:
+    if (
+        "open vscode" in command
+        or "open vs code" in command
+        or "open visual studio code" in command
+        or "launch visual studio code" in command
+    ):
         say_friday("Opening Visual Studio Code.")
         open_vscode_command()
         return True
 
-    if command in {"open zed", "launch zed", "buka zed"}:
+    if command in {"open zed", "launch zed", "launch code editor", "buka zed"}:
         if open_zed_command():
             say_friday("Opening Zed.")
         else:
@@ -698,12 +729,12 @@ def execute_voice_command(command: str) -> bool:
             say_friday("I couldn't find Roblox Desktop. Please install Roblox and try again.")
         return True
 
-    if command in {"open github", "buka github"}:
+    if command in {"open github", "open github website", "buka github"}:
         say_friday("Opening GitHub.")
         open_url_command("https://github.com")
         return True
 
-    if command in {"open chatgpt", "buka chatgpt"}:
+    if command in {"open chatgpt", "open chatgpt website", "buka chatgpt"}:
         say_friday("Opening ChatGPT.")
         open_url_command("https://chatgpt.com")
         return True
