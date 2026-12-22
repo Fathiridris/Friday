@@ -36,6 +36,7 @@ import hashlib
 import logging
 import re
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -88,7 +89,12 @@ CLAUDE_CHROME_MONITOR = 1
 BINANCE_CHROME_MONITOR = 3
 
 FRIDAY_WELCOME_ENABLED = True
-FRIDAY_WELCOME_PHRASE = "Welcome back. I'm Friday, your personal assistant."
+FRIDAY_WELCOME_PHRASES = (
+    "Welcome home, sir. I'm Friday, your AI assistant. It's good to have you back. What shall we work on today?",
+    "Welcome back, sir. All systems are ready. How may I assist you today?",
+    "Welcome home, sir. Friday is online and ready to assist. What can I do for you?",
+    "Welcome back, sir. Everything is running smoothly. Is there anything I can help you with today?",
+)
 # Seconds after launching SONG_URI before speaking (gives Spotify/browser time to start)
 FRIDAY_AFTER_SONG_DELAY_S = 1.0
 # Save ElevenLabs PCM as WAV under .cache/friday_welcome/; replay skips the API when settings match.
@@ -324,9 +330,11 @@ def _save_pcm_wav_file(path: Path, pcm_bytes: bytes, sample_rate: int) -> None:
 
 
 def say_friday_welcome() -> None:
-    if not FRIDAY_WELCOME_ENABLED or not FRIDAY_WELCOME_PHRASE.strip():
+    if not FRIDAY_WELCOME_ENABLED or not FRIDAY_WELCOME_PHRASES:
         return
-    text = FRIDAY_WELCOME_PHRASE.strip()
+    text = random.choice(FRIDAY_WELCOME_PHRASES).strip()
+    if not text:
+        return
     vid, model_id, output_format, pcm_rate = elevenlabs_env_config()
     if not vid:
         log.warning("Set ELEVENLABS_VOICE_ID in the environment for ElevenLabs TTS.")
@@ -383,6 +391,21 @@ COMMAND_LANGUAGE = "en-US"
 COMMAND_RECORD_SECONDS = 5.0
 COMMAND_SAMPLE_RATE = 16000
 UNKNOWN_COMMAND_RESPONSE = "I didn't catch that. Could you repeat it?"
+GREETING_NO_HELP_RESPONSES = {
+    "no",
+    "nope",
+    "no thanks",
+    "no thank you",
+    "not now",
+    "not right now",
+    "not at the moment",
+    "no need",
+    "no need thanks",
+    "i don't need help",
+    "i don't need assistance",
+}
+GREETING_STANDBY_RESPONSE = "Very well, sir. I'll be standing by."
+
 
 def say_friday(text: str) -> None:
     """Speak arbitrary English text through ElevenLabs."""
@@ -674,7 +697,7 @@ def toggle_windows_mute() -> None:
     user32.keybd_event(VK_VOLUME_MUTE, 0, KEYEVENTF_KEYUP, 0)
 
 
-def execute_voice_command(command: str) -> bool:
+def execute_voice_command(command: str, *, respond_unknown: bool = True) -> bool:
     """
     Execute one supported command.
     Returns False when Friday should close.
@@ -762,13 +785,25 @@ def execute_voice_command(command: str) -> bool:
         say_friday("Goodbye.")
         return False
 
-    say_friday(UNKNOWN_COMMAND_RESPONSE)
+    if respond_unknown:
+        say_friday(UNKNOWN_COMMAND_RESPONSE)
     return True
 
 
 def run_voice_assistant(input_device: int) -> None:
     """Keep listening for commands until the user says Close Friday."""
-    say_friday(FRIDAY_WELCOME_PHRASE)
+    say_friday_welcome()
+
+    if FRIDAY_WELCOME_ENABLED and FRIDAY_WELCOME_PHRASES:
+        response = listen_for_command(input_device)
+        if response:
+            normalized_response = re.sub(
+                r"[\s,.!?]+", " ", response.lower()
+            ).strip()
+            if normalized_response in GREETING_NO_HELP_RESPONSES:
+                say_friday(GREETING_STANDBY_RESPONSE)
+            elif not execute_voice_command(response, respond_unknown=False):
+                return
 
     while True:
         command = listen_for_command(input_device)
