@@ -17,7 +17,7 @@ How it works:
    - "Open ChatGPT Website"
    - "Launch Discord"
    - "Mute"
-   - "Close Friday"
+   - "Close Friday "
 5. If Friday does not understand the command, it says:
    "I didn't catch that. Could you repeat it?"
 
