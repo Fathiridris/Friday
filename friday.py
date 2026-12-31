@@ -2,28 +2,7 @@
 """
 Friday desktop voice assistant.
 
-How it works:
-1. Friday waits for a double clap.
-2. After the double clap, Friday speaks an English welcome message.
-3. Friday then listens for an English voice command.
-4. Supported commands:
-   - "Open Chrome"
-   - "Open YouTube"
-   - "Launch Spotify"
-   - "Launch Visual Studio Code"
-   - "Launch Code Editor"
-   - "Launch Roblox"
-   - "Open GitHub Website"
-   - "Open ChatGPT Website"
-   - "Launch Discord"
-   - "Mute"
-   - "Close Friday "
-5. If Friday does not understand the command, it says:
-   "I didn't catch that. Could you repeat it?"
-
-The ElevenLabs API key and voice ID are loaded from a .env file next to this script:
-    ELEVENLABS_API_KEY=...
-    ELEVENLABS_VOICE_ID=...
+Double clap to wake Friday, then speak a command. See README.md for the list.
 
 Run:
     python -m pip install -r requirements.txt
@@ -40,8 +19,6 @@ import random
 import shutil
 import subprocess
 import sys
-import tempfile
-import threading
 import time
 import wave
 import webbrowser
@@ -69,24 +46,10 @@ QUIET_GATE_MULT = 2.2  # update noise floor only when below floor * this
 INPUT_PROBE_S = 0.5
 INPUT_SILENT_RMS = 0.001
 
-# Spotify: "spotify:track:TRACK_ID" or https://open.spotify.com/track/...
-# YouTube: https://www.youtube.com/watch?v=...
-SONG_URI = ""
-
 # Cursor: focus existing instance (no -n). Set OPEN_NEW_CURSOR_ON_DOUBLE_CLAP for a new window as well.
 FOCUS_EXISTING_CURSOR_ON_DOUBLE_CLAP = True
 OPEN_NEW_CURSOR_ON_DOUBLE_CLAP = False
 CURSOR_OPEN_FULLSCREEN = True
-
-# Google Chrome (fallback: default browser). URLs overridable in .env.
-OPEN_CLAUDE_CODE_IN_CHROME = False
-OPEN_BINANCE_BTC_IN_CHROME = False
-OPEN_CHROME_FULLSCREEN = True
-# False = default Chrome profile (your normal user, extensions, cookies). True = temp dirs under %TEMP% per site.
-CHROME_SEPARATE_SITE_PROFILES = False
-# Which physical screen (1 = leftmost/top-first after sorting). Windows only; ignored elsewhere.
-CLAUDE_CHROME_MONITOR = 1
-BINANCE_CHROME_MONITOR = 3
 
 FRIDAY_WELCOME_ENABLED = True
 FRIDAY_WELCOME_PHRASES = (
@@ -95,9 +58,7 @@ FRIDAY_WELCOME_PHRASES = (
     "Welcome home, sir. Friday is online and ready to assist. What can I do for you?",
     "Welcome back, sir. Everything is running smoothly. Is there anything I can help you with today?",
 )
-# Seconds after launching SONG_URI before speaking (gives Spotify/browser time to start)
-FRIDAY_AFTER_SONG_DELAY_S = 1.0
-# Save ElevenLabs PCM as WAV under .cache/friday_welcome/; replay skips the API when settings match.
+# Every spoken phrase is saved as WAV under .cache/friday_welcome/, so ElevenLabs is called once per phrase.
 FRIDAY_WELCOME_CACHE_ENABLED = True
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
@@ -298,7 +259,7 @@ def _play_pcm_wav_file(path: Path) -> bool:
                 return False
             raw = wf.readframes(wf.getnframes())
     except (OSError, wave.Error) as e:
-        log.warning("Could not read cached welcome audio: %s", e)
+        log.warning("Could not read cached audio: %s", e)
         return False
     if not raw:
         return False
@@ -308,7 +269,7 @@ def _play_pcm_wav_file(path: Path) -> bool:
         sd.play(pcm_f, rate)
         sd.wait()
     except Exception as e:
-        log.warning("Could not play cached welcome audio: %s", e)
+        log.warning("Could not play cached audio: %s", e)
         return False
     return True
 
@@ -327,63 +288,6 @@ def _save_pcm_wav_file(path: Path, pcm_bytes: bytes, sample_rate: int) -> None:
         if tmp.is_file():
             tmp.unlink(missing_ok=True)
         raise
-
-
-def say_friday_welcome() -> None:
-    if not FRIDAY_WELCOME_ENABLED or not FRIDAY_WELCOME_PHRASES:
-        return
-    text = random.choice(FRIDAY_WELCOME_PHRASES).strip()
-    if not text:
-        return
-    vid, model_id, output_format, pcm_rate = elevenlabs_env_config()
-    if not vid:
-        log.warning("Set ELEVENLABS_VOICE_ID in the environment for ElevenLabs TTS.")
-        return
-
-    cache_path = _friday_welcome_cache_path(text, vid, model_id, output_format)
-    if FRIDAY_WELCOME_CACHE_ENABLED and cache_path.is_file():
-        log.info("Playing welcome from cache: %s", cache_path)
-        if _play_pcm_wav_file(cache_path):
-            return
-        log.warning("Cache miss after read failure; fetching from ElevenLabs.")
-
-    api_key = (os.environ.get("ELEVENLABS_API_KEY") or "").strip()
-    if not api_key:
-        log.warning("Set ELEVENLABS_API_KEY in the environment for ElevenLabs TTS.")
-        return
-    try:
-        from elevenlabs.client import ElevenLabs
-    except ImportError:
-        log.warning("Install dependencies: pip install -r requirements.txt")
-        return
-    try:
-        client = ElevenLabs(api_key=api_key)
-        chunks = client.text_to_speech.convert(
-            voice_id=vid,
-            text=text,
-            model_id=model_id,
-            output_format=output_format,
-        )
-        raw = b"".join(chunks)
-    except Exception as e:
-        log.warning("ElevenLabs TTS failed: %s", e)
-        return
-    if not raw:
-        log.warning("ElevenLabs returned empty audio.")
-        return
-    if FRIDAY_WELCOME_CACHE_ENABLED:
-        try:
-            _save_pcm_wav_file(cache_path, raw, pcm_rate)
-            log.info("Saved welcome audio to cache: %s", cache_path)
-        except OSError as e:
-            log.warning("Could not save welcome cache: %s", e)
-    pcm_i16 = np.frombuffer(raw, dtype=np.int16)
-    pcm_f = pcm_i16.astype(np.float32) / 32768.0
-    try:
-        sd.play(pcm_f, pcm_rate)
-        sd.wait()
-    except Exception as e:
-        log.warning("Could not play ElevenLabs audio: %s", e)
 
 
 # --- voice command settings ---------------------------------------------------
@@ -405,19 +309,29 @@ GREETING_NO_HELP_RESPONSES = {
     "i don't need assistance",
 }
 GREETING_STANDBY_RESPONSE = "Very well, sir. I'll be standing by."
+# After this many recordings in a row without understandable speech, go back to clap standby.
+MAX_SILENT_ROUNDS = 3
 
 
 def say_friday(text: str) -> None:
-    """Speak arbitrary English text through ElevenLabs."""
+    """Speak English text through ElevenLabs, reusing cached audio when possible."""
     text = text.strip()
     if not text:
         return
 
     vid, model_id, output_format, pcm_rate = elevenlabs_env_config()
-    api_key = (os.environ.get("ELEVENLABS_API_KEY") or "").strip()
+    if not vid:
+        log.warning("Set ELEVENLABS_VOICE_ID in the environment for ElevenLabs TTS.")
+        return
 
-    if not api_key or not vid:
-        log.warning("ElevenLabs API key or voice ID is missing.")
+    cache_path = _friday_welcome_cache_path(text, vid, model_id, output_format)
+    if FRIDAY_WELCOME_CACHE_ENABLED and cache_path.is_file():
+        if _play_pcm_wav_file(cache_path):
+            return
+
+    api_key = (os.environ.get("ELEVENLABS_API_KEY") or "").strip()
+    if not api_key:
+        log.warning("Set ELEVENLABS_API_KEY in the environment for ElevenLabs TTS.")
         return
 
     try:
@@ -433,6 +347,12 @@ def say_friday(text: str) -> None:
         if not raw:
             log.warning("ElevenLabs returned empty audio.")
             return
+
+        if FRIDAY_WELCOME_CACHE_ENABLED:
+            try:
+                _save_pcm_wav_file(cache_path, raw, pcm_rate)
+            except OSError as e:
+                log.warning("Could not save audio cache: %s", e)
 
         pcm_i16 = np.frombuffer(raw, dtype=np.int16)
         pcm_f = pcm_i16.astype(np.float32) / 32768.0
@@ -683,18 +603,34 @@ def open_vscode_command() -> None:
     open_cursor_window()
 
 
-def toggle_windows_mute() -> None:
-    """Toggle the Windows master mute state."""
+def _press_windows_key(vk: int) -> None:
+    import ctypes
+    KEYEVENTF_KEYUP = 0x0002
+    ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+    ctypes.windll.user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+
+
+def set_windows_mute(mute: bool) -> None:
+    """Mute or unmute Windows, whatever the current state is."""
     if sys.platform != "win32":
         log.warning("The mute command is currently supported on Windows only.")
         return
 
-    import ctypes
-    VK_VOLUME_MUTE = 0xAD
-    KEYEVENTF_KEYUP = 0x0002
-    user32 = ctypes.windll.user32
-    user32.keybd_event(VK_VOLUME_MUTE, 0, 0, 0)
-    user32.keybd_event(VK_VOLUME_MUTE, 0, KEYEVENTF_KEYUP, 0)
+    # Volume up unmutes; volume down restores the previous level.
+    _press_windows_key(0xAF)  # VK_VOLUME_UP
+    _press_windows_key(0xAE)  # VK_VOLUME_DOWN
+    if mute:
+        _press_windows_key(0xAD)  # VK_VOLUME_MUTE
+
+
+def normalize_command(command: str) -> str:
+    """Lowercase, drop punctuation, wake word and politeness, and unify verbs."""
+    command = re.sub(r"[\s,.!?]+", " ", command.lower()).strip()
+    command = re.sub(r"^(hey )?friday\b", "", command).strip()
+    command = re.sub(r"^(please |can you |could you |tolong )+", "", command)
+    command = re.sub(r"( please| dong| ya)+$", "", command)
+    command = re.sub(r"^(launch|start|buka|jalankan) ", "open ", command)
+    return re.sub(r" website$", "", command)
 
 
 def execute_voice_command(command: str, *, respond_unknown: bool = True) -> bool:
@@ -702,130 +638,83 @@ def execute_voice_command(command: str, *, respond_unknown: bool = True) -> bool
     Execute one supported command.
     Returns False when Friday should close.
     """
-    command = command.lower().strip()
+    command = normalize_command(command)
+    target = command.removeprefix("open ")
 
-    # Remove the Friday wake word if the user says it.
-    command = re.sub(r'^(hey\s+)?friday[\s,]*', '', command).strip()
-
-    if "open chrome" in command or command == "chrome":
+    if target == "chrome":
         say_friday("Opening Chrome.")
         open_chrome_command()
-        return True
-
-    if "open youtube" in command or command == "youtube":
+    elif target == "youtube":
         say_friday("Opening YouTube.")
         open_url_command("https://www.youtube.com")
-        return True
-
-    if command == "launch spotify":
+    elif target == "spotify":
         say_friday("Opening Spotify.")
         if not launch_spotify_command():
             open_url_command("https://open.spotify.com")
-        return True
-
-    if "open spotify" in command or command == "spotify":
-        say_friday("Opening Spotify.")
-        open_url_command("https://open.spotify.com")
-        return True
-
-    if (
-        "open vscode" in command
-        or "open vs code" in command
-        or "open visual studio code" in command
-        or "launch visual studio code" in command
-    ):
+    elif target in {"vscode", "vs code", "visual studio code"}:
         say_friday("Opening Visual Studio Code.")
         open_vscode_command()
-        return True
-
-    if command in {"open zed", "launch zed", "launch code editor", "buka zed"}:
+    elif target in {"zed", "code editor"}:
         if open_zed_command():
             say_friday("Opening Zed.")
         else:
             say_friday("I couldn't find Zed. Please install it or add it to PATH.")
-        return True
-
-    if command in {"open roblox", "launch roblox", "buka roblox"}:
+    elif target == "roblox":
         if open_roblox_command():
             say_friday("Opening Roblox.")
         else:
             say_friday("I couldn't find Roblox Desktop. Please install Roblox and try again.")
-        return True
-
-    if command in {"open github", "open github website", "buka github"}:
+    elif target == "github":
         say_friday("Opening GitHub.")
         open_url_command("https://github.com")
-        return True
-
-    if command in {"open chatgpt", "open chatgpt website", "buka chatgpt"}:
+    elif target in {"chatgpt", "chat gpt"}:
         say_friday("Opening ChatGPT.")
         open_url_command("https://chatgpt.com")
-        return True
-
-    if command in {"open discord", "launch discord", "buka discord"}:
+    elif target == "discord":
         if open_discord_command():
             say_friday("Opening Discord.")
         else:
             say_friday("I couldn't find Discord. Please install the desktop app and try again.")
-        return True
-
-    if command == "mute" or "mute" in command:
-        toggle_windows_mute()
-        say_friday("Mute toggled.")
-        return True
-
-    if any(
-        phrase in command
-        for phrase in (
-            "close friday",
-            "stop friday",
-            "exit friday",
-        )
-    ):
+    elif command in {"mute", "mute volume", "mute the volume"}:
+        say_friday("Muting.")  # speak before the sound goes off
+        set_windows_mute(True)
+    elif command in {"unmute", "unmute volume", "unmute the volume"}:
+        set_windows_mute(False)
+        say_friday("Unmuted.")
+    elif command in {"close friday", "stop friday", "exit friday", "tutup friday"}:
         say_friday("Goodbye.")
         return False
-
-    if respond_unknown:
+    elif respond_unknown:
         say_friday(UNKNOWN_COMMAND_RESPONSE)
     return True
 
 
-def run_voice_assistant(input_device: int) -> None:
-    """Keep listening for commands until the user says Close Friday."""
-    say_friday_welcome()
-
+def run_voice_assistant(input_device: int) -> bool:
+    """
+    Greet, then handle commands.
+    Returns True to go back to clap standby, False to quit.
+    """
     if FRIDAY_WELCOME_ENABLED and FRIDAY_WELCOME_PHRASES:
+        say_friday(random.choice(FRIDAY_WELCOME_PHRASES))
         response = listen_for_command(input_device)
         if response:
-            normalized_response = re.sub(
-                r"[\s,.!?]+", " ", response.lower()
-            ).strip()
+            normalized_response = re.sub(r"[\s,.!?]+", " ", response.lower()).strip()
             if normalized_response in GREETING_NO_HELP_RESPONSES:
                 say_friday(GREETING_STANDBY_RESPONSE)
-            elif not execute_voice_command(response, respond_unknown=False):
-                return
+                return True
+            if not execute_voice_command(response, respond_unknown=False):
+                return False
 
-    while True:
+    silent_rounds = 0
+    while silent_rounds < MAX_SILENT_ROUNDS:
         command = listen_for_command(input_device)
         if not command:
-            say_friday(UNKNOWN_COMMAND_RESPONSE)
+            silent_rounds += 1
             continue
-
+        silent_rounds = 0
         if not execute_voice_command(command):
-            break
-
-
-def play_song(uri: str) -> None:
-    u = uri.strip()
-    if not u:
-        return
-    try:
-        if sys.platform == "win32":
-            os.startfile(u)
-        else:
-            webbrowser.open(u)
-    except OSError as e:
-        log.warning("Could not open SONG_URI: %s", e)
+            return False
+    return True
 
 
 def _chrome_executable() -> str | None:
@@ -841,353 +730,6 @@ def _chrome_executable() -> str | None:
             if os.path.isfile(p):
                 return p
     return shutil.which("google-chrome") or shutil.which("chrome")
-
-
-def _win32_sorted_monitor_rects() -> list[tuple[int, int, int, int]]:
-    """Each monitor as (left, top, right, bottom), sorted left-to-right then top-to-bottom."""
-    if sys.platform != "win32":
-        return []
-    import ctypes
-    from ctypes import wintypes
-
-    class RECT(ctypes.Structure):
-        _fields_ = [
-            ("left", wintypes.LONG),
-            ("top", wintypes.LONG),
-            ("right", wintypes.LONG),
-            ("bottom", wintypes.LONG),
-        ]
-
-    collected: list[tuple[int, int, int, int]] = []
-
-    @ctypes.WINFUNCTYPE(
-        wintypes.BOOL,
-        wintypes.HMONITOR,
-        wintypes.HDC,
-        ctypes.POINTER(RECT),
-        wintypes.LPARAM,
-    )
-    def _cb(_hm, _hdc, lprc, _lp):
-        r = lprc.contents
-        collected.append((int(r.left), int(r.top), int(r.right), int(r.bottom)))
-        return True
-
-    ctypes.windll.user32.EnumDisplayMonitors(None, None, _cb, 0)
-    collected.sort(key=lambda t: (t[0], t[1]))
-    return collected
-
-
-def _chrome_monitor_top_left(one_based_index: int) -> tuple[int, int]:
-    """Top-left corner on virtual desktop for monitor N (1-based)."""
-    l, t, _, _ = _chrome_monitor_bounds(one_based_index)
-    return (l, t)
-
-
-def _chrome_monitor_bounds(one_based_index: int) -> tuple[int, int, int, int]:
-    """Monitor N as (left, top, right, bottom), 1-based index (sorted like other Chrome helpers)."""
-    rects = _win32_sorted_monitor_rects()
-    if not rects:
-        return (0, 0, 1920, 1080)
-    idx = one_based_index - 1
-    if idx < 0:
-        idx = 0
-    if idx >= len(rects):
-        log.warning(
-            "Monitor %d requested but only %d found; using last monitor.",
-            one_based_index,
-            len(rects),
-        )
-        idx = len(rects) - 1
-    return rects[idx]
-
-
-def _chrome_monitor_pixel_size(one_based_index: int) -> tuple[int, int]:
-    l, t, r, b = _chrome_monitor_bounds(one_based_index)
-    return (max(320, r - l), max(240, b - t))
-
-
-def _chrome_window_size() -> tuple[int, int]:
-    w = (os.environ.get("CHROME_WINDOW_WIDTH") or "1400").strip()
-    h = (os.environ.get("CHROME_WINDOW_HEIGHT") or "900").strip()
-    try:
-        return (max(400, int(w)), max(300, int(h)))
-    except ValueError:
-        return (1400, 900)
-
-
-def _chrome_site_user_data_dir(site_key: str) -> str:
-    p = Path(tempfile.gettempdir()) / "clap-trigger-chrome" / site_key
-    p.mkdir(parents=True, exist_ok=True)
-    return str(p)
-
-
-def _chrome_new_window_wait_timeout_s() -> float:
-    try:
-        return max(3.0, float((os.environ.get("CHROME_NEW_WINDOW_WAIT_S") or "25").strip()))
-    except ValueError:
-        return 25.0
-
-
-def _chrome_top_level_browser_hwnds_win32() -> set[int]:
-    """HWND ints for visible-or-minimized top-level Chrome browser windows."""
-    import ctypes
-    from ctypes import wintypes
-
-    user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
-    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-    GW_OWNER = 4
-    GWL_EXSTYLE = -20
-    WS_EX_TOOLWINDOW = 0x00000080
-    found: set[int] = set()
-
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    def _enum(hwnd: wintypes.HWND, _lp: wintypes.LPARAM) -> bool:
-        if user32.GetWindow(hwnd, GW_OWNER):
-            return True
-        if user32.GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW:
-            return True
-        if not user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd):
-            return True
-        pid = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        if pid.value == 0:
-            return True
-        hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
-        if not hproc:
-            return True
-        try:
-            buf = ctypes.create_unicode_buffer(4096)
-            sz = wintypes.DWORD(len(buf))
-            if not kernel32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(sz)):
-                return True
-            exe_path = buf.value
-        finally:
-            kernel32.CloseHandle(hproc)
-        if os.path.basename(exe_path).lower() != "chrome.exe":
-            return True
-        r = wintypes.RECT()
-        if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
-            return True
-        w, h = r.right - r.left, r.bottom - r.top
-        if w < 80 or h < 80:
-            return True
-        found.add(int(hwnd))
-        return True
-
-    user32.EnumWindows(_enum, 0)
-    return found
-
-
-def _wait_new_chrome_hwnd_win32(before: set[int], timeout: float) -> int | None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        time.sleep(0.12)
-        now = _chrome_top_level_browser_hwnds_win32()
-        new = now - before
-        if not new:
-            continue
-        import ctypes
-        from ctypes import wintypes
-
-        user32 = ctypes.windll.user32
-        best: int | None = None
-        best_area = 0
-        for h in new:
-            r = wintypes.RECT()
-            if user32.GetWindowRect(h, ctypes.byref(r)):
-                a = max(0, r.right - r.left) * max(0, r.bottom - r.top)
-                if a > best_area:
-                    best_area = a
-                    best = h
-        if best is not None:
-            return best
-    return None
-
-
-def _chrome_snap_window_to_monitor_win32(
-    hwnd: int,
-    one_based_monitor: int,
-    *,
-    fullscreen: bool,
-    windowed_size: tuple[int, int] | None,
-) -> None:
-    import ctypes
-    from ctypes import wintypes
-
-    ml, mt, mr, mb = _chrome_monitor_bounds(one_based_monitor)
-    user32 = ctypes.windll.user32
-    SW_RESTORE = 9
-    SW_SHOWMAXIMIZED = 3
-    HWND_TOP = 0
-    SWP_SHOWWINDOW = 0x0040
-    SWP_FRAMECHANGED = 0x0020
-    flags = SWP_SHOWWINDOW | SWP_FRAMECHANGED
-
-    user32.ShowWindow(hwnd, SW_RESTORE)
-    if fullscreen:
-        w, h = mr - ml, mb - mt
-        x, y = ml, mt
-    else:
-        ww, wh = windowed_size or _chrome_window_size()
-        w, h = ww, wh
-        x = ml + max(0, (mr - ml - w) // 2)
-        y = mt + max(0, (mb - mt - h) // 2)
-    user32.SetWindowPos(hwnd, HWND_TOP, x, y, w, h, flags)
-
-    if fullscreen:
-        user32.ShowWindow(hwnd, SW_SHOWMAXIMIZED)
-        KEYEVENTF_KEYUP = 0x0002
-        VK_F11 = 0x7A
-        fg = user32.GetForegroundWindow()
-        tid_tgt = user32.GetWindowThreadProcessId(hwnd, None)
-        tid_fg = user32.GetWindowThreadProcessId(fg, None) if fg else 0
-        if tid_fg and tid_tgt:
-            user32.AttachThreadInput(tid_fg, tid_tgt, True)
-        user32.SetForegroundWindow(hwnd)
-        if tid_fg and tid_tgt:
-            user32.AttachThreadInput(tid_fg, tid_tgt, False)
-        user32.keybd_event(VK_F11, 0, 0, 0)
-        user32.keybd_event(VK_F11, 0, KEYEVENTF_KEYUP, 0)
-
-
-def _open_url_in_chrome(
-    url: str,
-    *,
-    new_window: bool = True,
-    label: str = "URL",
-    window_position: tuple[int, int] | None = None,
-    window_size: tuple[int, int] | None = None,
-    fullscreen: bool = False,
-    win32_post_fullscreen_monitor: int | None = None,
-    user_data_dir: str | None = None,
-) -> None:
-    u = url.strip()
-    if not u:
-        return
-    chrome = _chrome_executable()
-    try:
-        if chrome:
-            args = [chrome]
-            if user_data_dir:
-                args.append(f"--user-data-dir={user_data_dir}")
-                args.append("--no-first-run")
-            if new_window:
-                args.append("--new-window")
-            if window_position is not None:
-                x, y = window_position
-                args.append(f"--window-position={x},{y}")
-            if window_size:
-                args.append(f"--window-size={window_size[0]},{window_size[1]}")
-            if fullscreen and not (
-                sys.platform == "win32" and win32_post_fullscreen_monitor is not None
-            ):
-                args.append("--start-fullscreen")
-            args.append(u)
-            popen_kw: dict = {
-                "args": args,
-                "stdin": subprocess.DEVNULL,
-                "stdout": subprocess.DEVNULL,
-                "stderr": subprocess.DEVNULL,
-            }
-            if sys.platform == "win32":
-                popen_kw["creationflags"] = subprocess.CREATE_NO_WINDOW
-            before: set[int] | None = None
-            if sys.platform == "win32" and win32_post_fullscreen_monitor is not None:
-                before = _chrome_top_level_browser_hwnds_win32()
-            subprocess.Popen(**popen_kw)
-            if sys.platform == "win32" and win32_post_fullscreen_monitor is not None:
-                mon = win32_post_fullscreen_monitor
-                hwnd = _wait_new_chrome_hwnd_win32(before, _chrome_new_window_wait_timeout_s())
-                if hwnd is not None:
-                    _chrome_snap_window_to_monitor_win32(
-                        hwnd,
-                        mon,
-                        fullscreen=fullscreen,
-                        windowed_size=window_size if not fullscreen else None,
-                    )
-                else:
-                    log.warning(
-                        "Chrome: timed out waiting for new window (%s); check "
-                        "CHROME_NEW_WINDOW_WAIT_S or close extra Chrome instances.",
-                        label,
-                    )
-        else:
-            log.warning("Chrome not found; opening %s in default browser.", label)
-            webbrowser.open(u)
-    except OSError as e:
-        log.warning("Could not open %s in Chrome: %s", label, e)
-
-
-def open_claude_in_chrome() -> None:
-    if not OPEN_CLAUDE_CODE_IN_CHROME:
-        return
-    url = (os.environ.get("CLAUDE_CODE_URL") or "https://claude.ai/new").strip()
-    pos: tuple[int, int] | None = None
-    size: tuple[int, int] | None = None
-    fs = OPEN_CHROME_FULLSCREEN
-    post_mon: int | None = None
-    user_data: str | None = None
-    if sys.platform == "win32":
-        post_mon = CLAUDE_CHROME_MONITOR
-        pos = _chrome_monitor_top_left(CLAUDE_CHROME_MONITOR)
-        if fs:
-            size = _chrome_monitor_pixel_size(CLAUDE_CHROME_MONITOR)
-        else:
-            size = _chrome_window_size()
-        if CHROME_SEPARATE_SITE_PROFILES:
-            user_data = _chrome_site_user_data_dir("claude")
-    elif not fs:
-        size = _chrome_window_size()
-    else:
-        size = None
-    _open_url_in_chrome(
-        url,
-        new_window=True,
-        label="Claude",
-        window_position=pos,
-        window_size=size,
-        fullscreen=fs,
-        win32_post_fullscreen_monitor=post_mon,
-        user_data_dir=user_data,
-    )
-
-
-def open_binance_btc_in_chrome() -> None:
-    if not OPEN_BINANCE_BTC_IN_CHROME:
-        return
-    url = (
-        os.environ.get("BINANCE_BTC_URL")
-        or "https://www.binance.com/en/trade/BTC_USDT"
-    ).strip()
-    pos: tuple[int, int] | None = None
-    size: tuple[int, int] | None = None
-    fs = OPEN_CHROME_FULLSCREEN
-    post_mon: int | None = None
-    user_data: str | None = None
-    if sys.platform == "win32":
-        post_mon = BINANCE_CHROME_MONITOR
-        pos = _chrome_monitor_top_left(BINANCE_CHROME_MONITOR)
-        if fs:
-            size = _chrome_monitor_pixel_size(BINANCE_CHROME_MONITOR)
-        else:
-            size = _chrome_window_size()
-        if CHROME_SEPARATE_SITE_PROFILES:
-            user_data = _chrome_site_user_data_dir("binance")
-    elif not fs:
-        size = _chrome_window_size()
-    else:
-        size = None
-    _open_url_in_chrome(
-        url,
-        new_window=True,
-        label="Binance BTC",
-        window_position=pos,
-        window_size=size,
-        fullscreen=fs,
-        win32_post_fullscreen_monitor=post_mon,
-        user_data_dir=user_data,
-    )
 
 
 def _cursor_executable() -> str | None:
@@ -1297,11 +839,6 @@ def _focus_existing_cursor_window_win32() -> bool:
     return True
 
 
-def run_double_clap_actions(input_device: int) -> None:
-    """Start the English voice assistant after a double clap."""
-    run_voice_assistant(input_device)
-
-
 def open_cursor_window() -> None:
     if not FOCUS_EXISTING_CURSOR_ON_DOUBLE_CLAP and not OPEN_NEW_CURSOR_ON_DOUBLE_CLAP:
         return
@@ -1339,89 +876,87 @@ def open_cursor_window() -> None:
             log.warning("Cursor fullscreen: no Cursor window found to send F11.")
 
 
-def main() -> int:
-    blocksize = block_samples()
+def wait_for_double_clap(input_idx: int, blocksize: int) -> None:
+    """Block until a double clap is heard. The stream is closed on return."""
     noise_floor = 1e-4
     last_logged_double = 0.0
     first_clap_time: float | None = None
     spike_armed = True
-    assistant_activated = False
 
     log.info(
         "Listening for a double clap (%.2f–%.2fs apart). Ctrl+C to stop.",
         MIN_DOUBLE_GAP_S,
         MAX_DOUBLE_GAP_S,
     )
-    log.info("Double clap activates the English voice assistant.")
+    # The stream is closed before speech recognition starts, avoiding
+    # two simultaneous PortAudio streams on the same microphone.
+    with sd.InputStream(
+        device=input_idx,
+        samplerate=SAMPLE_RATE,
+        channels=CHANNELS,
+        dtype="float32",
+        blocksize=blocksize,
+    ) as stream:
+        while True:
+            data, overflowed = stream.read(blocksize)
+            if overflowed:
+                log.warning("Input overflow; try a larger BLOCK_MS")
 
+            level = rms_mono(data)
+
+            quiet_gate = noise_floor * QUIET_GATE_MULT
+            if level < quiet_gate:
+                noise_floor = NOISE_FLOOR_ALPHA * noise_floor + (
+                    1.0 - NOISE_FLOOR_ALPHA
+                ) * level
+                noise_floor = max(noise_floor, 1e-7)
+
+            threshold = max(noise_floor * SPIKE_RATIO, MIN_RMS)
+            now = time.monotonic()
+            retrigger_level = threshold * RETRIGGER_RATIO
+
+            if level < retrigger_level:
+                spike_armed = True
+
+            if (
+                spike_armed
+                and level >= threshold
+                and (now - last_logged_double) >= COOLDOWN_S
+            ):
+                spike_armed = False
+
+                if first_clap_time is None:
+                    first_clap_time = now
+                else:
+                    gap = now - first_clap_time
+
+                    if gap < MIN_DOUBLE_GAP_S:
+                        pass
+                    elif gap <= MAX_DOUBLE_GAP_S:
+                        first_clap_time = None
+                        last_logged_double = now
+                        log.info(
+                            "Double clap detected (gap=%.3fs). "
+                            "Activating Friday voice assistant."
+                            ,
+                            gap,
+                        )
+                        return
+                    else:
+                        first_clap_time = now
+
+
+def main() -> int:
+    blocksize = block_samples()
     input_idx = _choose_input_device(blocksize)
 
     try:
-        # Keep the clap-detection stream open only until activation.
-        # It is then closed before speech recognition starts, avoiding
-        # two simultaneous PortAudio streams on the same microphone.
-        with sd.InputStream(
-            device=input_idx,
-            samplerate=SAMPLE_RATE,
-            channels=CHANNELS,
-            dtype="float32",
-            blocksize=blocksize,
-        ) as stream:
-            while True:
-                data, overflowed = stream.read(blocksize)
-                if overflowed:
-                    log.warning("Input overflow; try a larger BLOCK_MS")
-
-                level = rms_mono(data)
-
-                quiet_gate = noise_floor * QUIET_GATE_MULT
-                if level < quiet_gate:
-                    noise_floor = NOISE_FLOOR_ALPHA * noise_floor + (
-                        1.0 - NOISE_FLOOR_ALPHA
-                    ) * level
-                    noise_floor = max(noise_floor, 1e-7)
-
-                threshold = max(noise_floor * SPIKE_RATIO, MIN_RMS)
-                now = time.monotonic()
-                retrigger_level = threshold * RETRIGGER_RATIO
-
-                if level < retrigger_level:
-                    spike_armed = True
-
-                if (
-                    spike_armed
-                    and level >= threshold
-                    and (now - last_logged_double) >= COOLDOWN_S
-                ):
-                    spike_armed = False
-
-                    if first_clap_time is None:
-                        first_clap_time = now
-                    else:
-                        gap = now - first_clap_time
-
-                        if gap < MIN_DOUBLE_GAP_S:
-                            pass
-                        elif gap <= MAX_DOUBLE_GAP_S:
-                            first_clap_time = None
-                            last_logged_double = now
-                            assistant_activated = True
-                            log.info(
-                                "Double clap detected (gap=%.3fs). "
-                                "Activating Friday voice assistant."
-                                ,
-                                gap,
-                            )
-                            break
-                        else:
-                            first_clap_time = now
-
-        if assistant_activated:
-            run_voice_assistant(input_idx)
-
+        while True:
+            wait_for_double_clap(input_idx, blocksize)
+            if not run_voice_assistant(input_idx):
+                break
     except KeyboardInterrupt:
         log.info("Stopped.")
-        return 0
     except sd.PortAudioError as e:
         log.error("Audio error: %s", e)
         log.error(

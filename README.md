@@ -1,6 +1,21 @@
-# Desktop clap → Friday-style welcome
+# Friday
 
-Python script that listens to your default microphone and runs a **double-clap** welcome flow (Spotify, Chrome windows, ElevenLabs voice, Cursor). See constants at the top of `friday.py` for behavior and tuning.
+Desktop voice assistant: **double clap**, hear a welcome, then speak a command in English.
+
+After about three recordings without understandable speech, Friday goes back to waiting for a double clap.
+
+## Commands
+
+"Open" can also be said as "launch", "start", "buka" or "jalankan".
+
+| Command | Action |
+| ------- | ------ |
+| open chrome / youtube / github / chatgpt | Opens the browser or site |
+| open spotify / discord / roblox | Opens the desktop app (Spotify falls back to the web player) |
+| open visual studio code / vs code | Opens VS Code (falls back to Cursor) |
+| open code editor / zed | Opens Zed |
+| mute / unmute | Windows volume |
+| close friday | Quits |
 
 ## Setup
 
@@ -14,14 +29,14 @@ python -m pip install -r requirements.txt
 
 The script loads a **`.env` file** in the same folder as `friday.py` (via `python-dotenv`). You can also set variables in the shell.
 
-### Required (ElevenLabs welcome line)
+### Required (ElevenLabs voice)
 
 | Variable | Purpose |
 | -------- | ------- |
 | `ELEVENLABS_API_KEY` | API key from [ElevenLabs](https://elevenlabs.io). |
 | `ELEVENLABS_VOICE_ID` | Voice ID from the ElevenLabs app (My Voices / library). |
 
-Without these, the welcome speech is skipped (other actions may still run).
+Without these, Friday stays silent (commands still run).
 
 ### Optional
 
@@ -32,10 +47,6 @@ Without these, the welcome speech is skipped (other actions may still run).
 | `ELEVENLABS_PCM_SAMPLE_RATE` | Override PCM sample rate if it differs from the format name. |
 | `FRIDAY_WELCOME_CACHE_DIR` | Custom folder for cached welcome WAV (default: `.cache/friday_welcome/` under the project). |
 | `FRIDAY_INPUT_DEVICE` | Optional mic override: **integer** index or **substring** of the device name. If unset, the script uses the Windows default; when that mic is silent, it auto-picks the loudest working input. List devices: `python -c "import sounddevice as sd; print(sd.query_devices())"`. |
-| `CLAUDE_CODE_URL` | URL opened for Claude in Chrome (default: new chat). |
-| `TASARADAR_URL` | URL opened for Tasaradar in Chrome (default: `https://tasaradar.com`). `BINANCE_BTC_URL` is still read as a fallback if set. |
-| `CHROME_NEW_WINDOW_WAIT_S` | Seconds to wait for a new Chrome window on Windows (default `25`). |
-| `CHROME_WINDOW_WIDTH` / `CHROME_WINDOW_HEIGHT` | Windowed Chrome size when not fullscreen. |
 
 > **Migration note:** `FRIDAY_INPUT_DEVICE` and `FRIDAY_WELCOME_CACHE_DIR` are the primary names. Legacy `JARVIS_INPUT_DEVICE` and `JARVIS_WELCOME_CACHE_DIR` values are still accepted as fallbacks. The `.env` file was not modified during rebranding; rename those keys manually when convenient.
 
@@ -73,3 +84,7 @@ Edit the constants at the top of `friday.py`:
 - **No reaction to claps:** Lower `SPIKE_RATIO` slightly or speak/clap closer to the mic.
 - **Spam logs:** Raise `SPIKE_RATIO` or `COOLDOWN_S`.
 - **No welcome speech:** Set `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` in `.env` and restart the terminal so variables load.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
