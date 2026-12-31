@@ -11,7 +11,6 @@ Run:
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 import os
@@ -20,14 +19,14 @@ import shutil
 import subprocess
 import sys
 import time
-import wave
 import webbrowser
 from pathlib import Path
 
 from dotenv import load_dotenv
 import numpy as np
+import pyttsx3
 import sounddevice as sd
-import speech_recognition as sr
+from faster_whisper import WhisperModel
 
 # --- tuning knobs -----------------------------------------------------------
 SAMPLE_RATE = 44100
@@ -58,9 +57,6 @@ FRIDAY_WELCOME_PHRASES = (
     "Welcome home, sir. Friday is online and ready to assist. What can I do for you?",
     "Welcome back, sir. Everything is running smoothly. Is there anything I can help you with today?",
 )
-# Every spoken phrase is saved as WAV under .cache/friday_welcome/, so ElevenLabs is called once per phrase.
-FRIDAY_WELCOME_CACHE_ENABLED = True
-
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 logging.basicConfig(
@@ -207,91 +203,14 @@ def _choose_input_device(blocksize: int) -> int:
     return idx
 
 
-def _elevenlabs_pcm_sample_rate(output_format: str) -> int:
-    override = (os.environ.get("ELEVENLABS_PCM_SAMPLE_RATE") or "").strip()
-    if override.isdigit():
-        return int(override)
-    if output_format.startswith("pcm_"):
-        try:
-            return int(output_format.split("_", maxsplit=1)[1])
-        except (ValueError, IndexError):
-            pass
-    return 24000
-
-
-def elevenlabs_env_config() -> tuple[str, str, str, int]:
-    """voice_id, model_id, output_format, pcm_sample_rate."""
-    voice = (os.environ.get("ELEVENLABS_VOICE_ID") or "").strip()
-    model = (os.environ.get("ELEVENLABS_MODEL_ID") or "eleven_multilingual_v2").strip()
-    fmt = (os.environ.get("ELEVENLABS_OUTPUT_FORMAT") or "pcm_24000").strip()
-    rate = _elevenlabs_pcm_sample_rate(fmt)
-    return voice, model, fmt, rate
-
-
-def _friday_welcome_cache_dir() -> Path:
-    base = Path(__file__).resolve().parent
-    override = (
-        os.environ.get("FRIDAY_WELCOME_CACHE_DIR")
-        or os.environ.get("JARVIS_WELCOME_CACHE_DIR")
-        or ""
-    ).strip()
-    if override:
-        return Path(override).expanduser().resolve()
-    return base / ".cache" / "friday_welcome"
-
-
-def _friday_welcome_cache_path(
-    text: str, voice_id: str, model_id: str, output_format: str
-) -> Path:
-    key = f"{text}|{voice_id}|{model_id}|{output_format}".encode()
-    digest = hashlib.sha256(key).hexdigest()[:24]
-    return _friday_welcome_cache_dir() / f"{digest}.wav"
-
-
-def _play_pcm_wav_file(path: Path) -> bool:
-    try:
-        with wave.open(str(path), "rb") as wf:
-            ch = wf.getnchannels()
-            sw = wf.getsampwidth()
-            rate = wf.getframerate()
-            if ch != 1 or sw != 2:
-                log.warning("Unsupported cached WAV (channels=%s, width=%s).", ch, sw)
-                return False
-            raw = wf.readframes(wf.getnframes())
-    except (OSError, wave.Error) as e:
-        log.warning("Could not read cached audio: %s", e)
-        return False
-    if not raw:
-        return False
-    pcm_i16 = np.frombuffer(raw, dtype=np.int16)
-    pcm_f = pcm_i16.astype(np.float32) / 32768.0
-    try:
-        sd.play(pcm_f, rate)
-        sd.wait()
-    except Exception as e:
-        log.warning("Could not play cached audio: %s", e)
-        return False
-    return True
-
-
-def _save_pcm_wav_file(path: Path, pcm_bytes: bytes, sample_rate: int) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    try:
-        with wave.open(str(tmp), "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(sample_rate)
-            wf.writeframes(pcm_bytes)
-        tmp.replace(path)
-    except OSError:
-        if tmp.is_file():
-            tmp.unlink(missing_ok=True)
-        raise
-
-
 # --- voice command settings ---------------------------------------------------
-COMMAND_LANGUAGE = "en-US"
+# Local speech recognition (faster-whisper). Both can be overridden in .env.
+COMMAND_LANGUAGE = os.environ.get("FRIDAY_LANGUAGE", "en")
+WHISPER_MODEL = os.environ.get("FRIDAY_WHISPER_MODEL", "base")
+# Names Whisper should expect to hear.
+COMMAND_HOTWORDS = "Friday Chrome YouTube Spotify Visual Studio Code Zed Roblox GitHub ChatGPT Discord mute unmute"
+# Local text to speech: part of a Windows voice name, e.g. "Zira".
+VOICE_NAME = os.environ.get("FRIDAY_VOICE", "Zira")
 COMMAND_RECORD_SECONDS = 5.0
 COMMAND_SAMPLE_RATE = 16000
 UNKNOWN_COMMAND_RESPONSE = "I didn't catch that. Could you repeat it?"
@@ -314,85 +233,67 @@ MAX_SILENT_ROUNDS = 3
 
 
 def say_friday(text: str) -> None:
-    """Speak English text through ElevenLabs, reusing cached audio when possible."""
+    """Speak text with the voices installed on this computer."""
     text = text.strip()
     if not text:
         return
-
-    vid, model_id, output_format, pcm_rate = elevenlabs_env_config()
-    if not vid:
-        log.warning("Set ELEVENLABS_VOICE_ID in the environment for ElevenLabs TTS.")
-        return
-
-    cache_path = _friday_welcome_cache_path(text, vid, model_id, output_format)
-    if FRIDAY_WELCOME_CACHE_ENABLED and cache_path.is_file():
-        if _play_pcm_wav_file(cache_path):
-            return
-
-    api_key = (os.environ.get("ELEVENLABS_API_KEY") or "").strip()
-    if not api_key:
-        log.warning("Set ELEVENLABS_API_KEY in the environment for ElevenLabs TTS.")
-        return
-
+    log.info("Friday: %s", text)
     try:
-        from elevenlabs.client import ElevenLabs
-        client = ElevenLabs(api_key=api_key)
-        chunks = client.text_to_speech.convert(
-            voice_id=vid,
-            text=text,
-            model_id=model_id,
-            output_format=output_format,
-        )
-        raw = b"".join(chunks)
-        if not raw:
-            log.warning("ElevenLabs returned empty audio.")
-            return
-
-        if FRIDAY_WELCOME_CACHE_ENABLED:
-            try:
-                _save_pcm_wav_file(cache_path, raw, pcm_rate)
-            except OSError as e:
-                log.warning("Could not save audio cache: %s", e)
-
-        pcm_i16 = np.frombuffer(raw, dtype=np.int16)
-        pcm_f = pcm_i16.astype(np.float32) / 32768.0
-        sd.play(pcm_f, pcm_rate)
-        sd.wait()
+        # A fresh engine each time: a reused one can go silent after the first phrase.
+        engine = pyttsx3.init()
+        for voice in engine.getProperty("voices"):
+            if VOICE_NAME.lower() in voice.name.lower():
+                engine.setProperty("voice", voice.id)
+                break
+        engine.say(text)
+        engine.runAndWait()
+        engine.stop()
+        del engine
     except Exception as e:
         log.warning("Friday speech failed: %s", e)
 
 
+_whisper_model: WhisperModel | None = None
+
+
+def load_whisper_model() -> WhisperModel:
+    """Load the model once. The first run downloads it, later runs work offline."""
+    global _whisper_model
+    if _whisper_model is None:
+        log.info("Loading speech model '%s'...", WHISPER_MODEL)
+        _whisper_model = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
+    return _whisper_model
+
+
 def listen_for_command(input_device: int) -> str | None:
-    """Record a short English utterance and convert it to text."""
+    """Record a short utterance and convert it to text on this computer."""
     log.info("Listening for a command...")
     try:
         audio = sd.rec(
             int(COMMAND_RECORD_SECONDS * COMMAND_SAMPLE_RATE),
             samplerate=COMMAND_SAMPLE_RATE,
             channels=1,
-            dtype="int16",
+            dtype="float32",
             device=input_device,
         )
         sd.wait()
 
-        raw = audio.reshape(-1).tobytes()
-        recognizer = sr.Recognizer()
-        audio_data = sr.AudioData(raw, COMMAND_SAMPLE_RATE, 2)
-
-        text = recognizer.recognize_google(
-            audio_data,
+        log.info("Processing...")
+        segments, _ = load_whisper_model().transcribe(
+            audio.reshape(-1),
             language=COMMAND_LANGUAGE,
-        ).strip().lower()
+            hotwords=COMMAND_HOTWORDS,
+            vad_filter=True,  # skip silence, so Whisper does not invent words
+            condition_on_previous_text=False,
+        )
+        text = " ".join(segment.text.strip() for segment in segments).strip().lower()
 
+        if not text:
+            log.info("No speech heard.")
+            return None
         log.info("Heard command: %s", text)
         return text
 
-    except sr.UnknownValueError:
-        log.info("Speech could not be understood.")
-        return None
-    except sr.RequestError as e:
-        log.warning("Speech recognition service error: %s", e)
-        return None
     except Exception as e:
         log.warning("Could not listen for command: %s", e)
         return None
@@ -949,6 +850,11 @@ def wait_for_double_clap(input_idx: int, blocksize: int) -> None:
 def main() -> int:
     blocksize = block_samples()
     input_idx = _choose_input_device(blocksize)
+    try:
+        load_whisper_model()  # load now so the first command is not delayed
+    except Exception as e:
+        log.error("Could not load the speech model (the first run needs internet): %s", e)
+        return 1
 
     try:
         while True:

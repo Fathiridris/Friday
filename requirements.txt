@@ -1,5 +1,5 @@
 numpy
 sounddevice
 python-dotenv
-elevenlabs
-SpeechRecognition
+pyttsx3
+faster-whisper

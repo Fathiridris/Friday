@@ -1,90 +1,71 @@
 # Friday
 
-Desktop voice assistant: **double clap**, hear a welcome, then speak a command in English.
+Asisten suara untuk desktop: **tepuk tangan dua kali**, dengarkan sapaannya, lalu ucapkan perintah.
 
-After about three recordings without understandable speech, Friday goes back to waiting for a double clap.
+Kalau sekitar tiga rekaman berturut-turut tidak berisi ucapan, Friday kembali menunggu tepuk tangan.
 
-## Commands
+## Perintah
 
-"Open" can also be said as "launch", "start", "buka" or "jalankan".
+Kata "open" bisa diganti dengan "launch", "start", "buka", atau "jalankan". Untuk perintah berbahasa Indonesia, atur `FRIDAY_LANGUAGE=id` (lihat Pengaturan).
 
-| Command | Action |
-| ------- | ------ |
-| open chrome / youtube / github / chatgpt | Opens the browser or site |
-| open spotify / discord / roblox | Opens the desktop app (Spotify falls back to the web player) |
-| open visual studio code / vs code | Opens VS Code (falls back to Cursor) |
-| open code editor / zed | Opens Zed |
-| mute / unmute | Windows volume |
-| close friday | Quits |
+| Perintah | Fungsi |
+| -------- | ------ |
+| open chrome / youtube / github / chatgpt | Membuka browser atau situs |
+| open spotify / discord / roblox | Membuka aplikasi desktop (Spotify beralih ke versi web jika aplikasinya tidak ada) |
+| open visual studio code / vs code | Membuka VS Code (beralih ke Cursor jika tidak ada) |
+| open code editor / zed | Membuka Zed |
+| mute / unmute | Mematikan atau menyalakan suara Windows |
+| close friday | Menutup Friday |
 
-## Setup
+## Instalasi
 
-From this project directory:
+Buka terminal di folder `friday-main` (folder yang berisi `friday.py`), lalu jalankan:
 
 ```bash
 python -m pip install -r requirements.txt
 ```
 
-## Environment variables
-
-The script loads a **`.env` file** in the same folder as `friday.py` (via `python-dotenv`). You can also set variables in the shell.
-
-### Required (ElevenLabs voice)
-
-| Variable | Purpose |
-| -------- | ------- |
-| `ELEVENLABS_API_KEY` | API key from [ElevenLabs](https://elevenlabs.io). |
-| `ELEVENLABS_VOICE_ID` | Voice ID from the ElevenLabs app (My Voices / library). |
-
-Without these, Friday stays silent (commands still run).
-
-### Optional
-
-| Variable | Purpose |
-| -------- | ------- |
-| `ELEVENLABS_MODEL_ID` | TTS model (default in code: `eleven_multilingual_v2`). |
-| `ELEVENLABS_OUTPUT_FORMAT` | e.g. `pcm_24000` (must match playback expectations). |
-| `ELEVENLABS_PCM_SAMPLE_RATE` | Override PCM sample rate if it differs from the format name. |
-| `FRIDAY_WELCOME_CACHE_DIR` | Custom folder for cached welcome WAV (default: `.cache/friday_welcome/` under the project). |
-| `FRIDAY_INPUT_DEVICE` | Optional mic override: **integer** index or **substring** of the device name. If unset, the script uses the Windows default; when that mic is silent, it auto-picks the loudest working input. List devices: `python -c "import sounddevice as sd; print(sd.query_devices())"`. |
-
-> **Migration note:** `FRIDAY_INPUT_DEVICE` and `FRIDAY_WELCOME_CACHE_DIR` are the primary names. Legacy `JARVIS_INPUT_DEVICE` and `JARVIS_WELCOME_CACHE_DIR` values are still accepted as fallbacks. The `.env` file was not modified during rebranding; rename those keys manually when convenient.
-
-Example `.env`:
-
-```env
-ELEVENLABS_API_KEY=your_key_here
-ELEVENLABS_VOICE_ID=your_voice_id_here
-```
-
-## Run
+## Menjalankan
 
 ```bash
 python friday.py
 ```
 
-Allow the microphone if Windows prompts you. Stop with **Ctrl+C**.
+Izinkan akses mikrofon jika Windows memintanya. Tekan **Ctrl+C** untuk berhenti.
 
-## Tuning
+## Pengaturan
 
-Edit the constants at the top of `friday.py`:
+Pengenalan ucapan dan suara berjalan di komputermu sendiri, tanpa API key dan tanpa layanan berbayar. Saat pertama dijalankan, model ucapan diunduh sehingga perlu internet.
 
-| Constant      | Effect                                                            |
-| ------------- | ----------------------------------------------------------------- |
-| `SPIKE_RATIO` | Increase if you get false triggers; decrease if claps are missed. |
-| `COOLDOWN_S`  | Minimum time between two logged claps.                            |
-| `BLOCK_MS`    | Larger = slightly less CPU, a bit less precise timing.            |
-| `MIN_RMS`     | Floor on how loud a block must be (helps in very quiet rooms).  |
-| `SAMPLE_RATE` | Try `48000` if your device does not like `44100`.                 |
+Semua pengaturan bersifat opsional. Tulis di file `.env` di folder yang sama dengan `friday.py`.
 
-## Troubleshooting
+| Variabel | Kegunaan |
+| -------- | -------- |
+| `FRIDAY_WHISPER_MODEL` | Model faster-whisper (bawaan: `base`). `tiny` lebih cepat, `small` lebih akurat tetapi lebih lambat. |
+| `FRIDAY_LANGUAGE` | Bahasa yang diucapkan (bawaan: `en`). Gunakan `id` untuk bahasa Indonesia, misalnya "buka YouTube". |
+| `FRIDAY_VOICE` | Sebagian nama suara Windows yang terpasang (bawaan: `Zira`). |
+| `FRIDAY_INPUT_DEVICE` | Nomor mikrofon atau sebagian namanya. Lihat daftarnya dengan `python -c "import sounddevice as sd; print(sd.query_devices())"`. |
 
-- **Wrong or quiet mic:** On startup the script probes your default Windows input. If it is silent, it **auto-selects** the loudest working mic. To force a specific device, set `FRIDAY_INPUT_DEVICE` in `.env` (index or name substring from `sounddevice.query_devices()`).
-- **PortAudio / audio errors:** Update audio drivers or try another `SAMPLE_RATE`.
-- **No reaction to claps:** Lower `SPIKE_RATIO` slightly or speak/clap closer to the mic.
-- **Spam logs:** Raise `SPIKE_RATIO` or `COOLDOWN_S`.
-- **No welcome speech:** Set `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` in `.env` and restart the terminal so variables load.
+## Penyetelan
 
-## License
+Ubah konstanta di bagian atas `friday.py`:
 
-MIT, see [LICENSE](LICENSE).
+| Konstanta | Pengaruh |
+| --------- | -------- |
+| `SPIKE_RATIO` | Naikkan jika sering terpicu sendiri, turunkan jika tepukan tidak terdeteksi. |
+| `COOLDOWN_S` | Jeda minimum antara dua deteksi tepuk ganda. |
+| `BLOCK_MS` | Nilai lebih besar sedikit menghemat CPU, tetapi waktunya kurang presisi. |
+| `MIN_RMS` | Batas terendah kekerasan suara yang dianggap tepukan (berguna di ruangan sangat sunyi). |
+| `SAMPLE_RATE` | Coba `48000` jika perangkatmu tidak mendukung `44100`. |
+
+## Mengatasi Masalah
+
+- **Mikrofon salah atau terlalu pelan:** saat mulai, Friday memeriksa mikrofon bawaan Windows. Jika senyap, Friday memilih mikrofon lain yang paling keras. Untuk memilih sendiri, atur `FRIDAY_INPUT_DEVICE` di `.env`.
+- **Error PortAudio atau audio:** perbarui driver audio atau coba nilai `SAMPLE_RATE` lain.
+- **Tidak bereaksi pada tepukan:** turunkan sedikit `SPIKE_RATIO` atau tepuk lebih dekat ke mikrofon.
+- **Sering terpicu sendiri:** naikkan `SPIKE_RATIO` atau `COOLDOWN_S`.
+- **Friday tidak bersuara:** periksa perangkat output Windows dan pastikan ada suara (voice) yang terpasang.
+
+## Lisensi
+
+MIT, lihat [LICENSE](LICENSE).
